@@ -1,0 +1,279 @@
+name: Preview Cloudflare Build Verification
+
+on:
+  push:
+    branches: [preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-cloudflare-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-opennext-build:
+    name: Verify OpenNext Cloudflare Build (No Deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      NEXT_PUBLIC_DEMO_MODE: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Check toolchain versions and environment hygiene
+        run: |
+          mkdir -p /tmp/preview-cf-logs
+          echo "Node: $(node -v)"
+          echo "pnpm: $(pnpm -v)"
+          node -e "
+            const [maj, min] = process.versions.node.split('.').map(Number);
+            if (maj < 22 || (maj === 22 && min < 19)) {
+              console.error('wrangler 4.175.0 requires Node.js >= 22.19.0, got ' + process.versions.node);
+              process.exit(1);
+            }
+          "
+          if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "Warning: unexpected Cloudflare credential env var present; will be unset before Wrangler dry-run."
+          else
+            echo "Cloudflare credential env vars: not set (expected for build-only verification)."
+          fi
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Print installed Next.js / OpenNext / Wrangler versions
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const readVer = (p) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')).version : 'not-found');
+          console.log('next:', readVer('apps/web/node_modules/next/package.json'));
+          console.log('@opennextjs/cloudflare:', readVer('apps/web/node_modules/@opennextjs/cloudflare/package.json'));
+          console.log('wrangler:', readVer('apps/web/node_modules/wrangler/package.json'));
+          const pnpmDir = 'node_modules/.pnpm';
+          for (const pkg of ['@opennextjs+aws@', 'workerd@', 'miniflare@']) {
+            const match = fs.readdirSync(pnpmDir).filter((d) => d.startsWith(pkg)).sort().pop();
+            const label = pkg.slice(0, -1).replace('+', '/');
+            const ver = match ? match.slice(pkg.length).split('_')[0] : 'not-found';
+            console.log(`${label}: ${ver}`);
+          }
+          EOF
+
+      - name: Build workspace package dependencies
+        run: pnpm --filter @mis/web^... build
+
+      - name: Build Next.js in Public Demo mode
+        run: |
+          set -euo pipefail
+          unset NEXT_PUBLIC_API_URL
+          pnpm --filter @mis/web build:demo 2>&1 | tee /tmp/preview-cf-logs/next-demo-build.log
+
+      - name: Build OpenNext Cloudflare bundle
+        run: |
+          set -euo pipefail
+          unset NEXT_PUBLIC_API_URL
+          pnpm --filter @mis/web cf:build 2>&1 | tee /tmp/preview-cf-logs/opennext-build.log
+
+      - name: Verify OpenNext artifacts exist
+        run: |
+          set -euo pipefail
+          test -s apps/web/.open-next/worker.js
+          test -d apps/web/.open-next/assets
+          asset_count=$(find apps/web/.open-next/assets -type f | wc -l)
+          echo "Found apps/web/.open-next/worker.js and $asset_count static asset file(s)."
+          test "$asset_count" -gt 0
+
+      - name: Run Wrangler dry-run (no deploy, no secrets)
+        run: |
+          set -euo pipefail
+          unset NEXT_PUBLIC_API_URL CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          rm -rf /tmp/mis-worker-bundle
+          pnpm --filter @mis/web cf:dry-run --outdir /tmp/mis-worker-bundle 2>&1 | tee /tmp/preview-cf-logs/wrangler-dry-run.log
+
+      - name: Measure Worker size and compare against Cloudflare limits
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const zlib = require('node:zlib');
+
+          const fmt = (bytes) => `${bytes.toLocaleString('en-US')} B (${(bytes / 1024).toFixed(1)} KiB / ${(bytes / (1024 * 1024)).toFixed(2)} MiB)`;
+
+          function walkFiles(dir) {
+            const out = [];
+            if (!fs.existsSync(dir)) return out;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...walkFiles(full));
+              else if (entry.isFile()) out.push(full);
+            }
+            return out;
+          }
+
+          const entryPath = 'apps/web/.open-next/worker.js';
+          const entryBuf = fs.readFileSync(entryPath);
+          const entryGzip = zlib.gzipSync(entryBuf, { level: 9 }).byteLength;
+
+          const assetFiles = walkFiles('apps/web/.open-next/assets');
+          const assetBytes = assetFiles.reduce((s, f) => s + fs.statSync(f).size, 0);
+
+          const serverFnFiles = walkFiles('apps/web/.open-next/server-functions');
+          const serverFnBytes = serverFnFiles.reduce((s, f) => s + fs.statSync(f).size, 0);
+
+          const bundleDir = '/tmp/mis-worker-bundle';
+          const bundleFiles = walkFiles(bundleDir);
+          const execFiles = [];
+          const mapFiles = [];
+          for (const f of bundleFiles) {
+            const rel = path.relative(bundleDir, f);
+            const size = fs.statSync(f).size;
+            if (rel === 'README.md') continue;
+            if (rel.endsWith('.map')) {
+              mapFiles.push({ rel, size });
+            } else {
+              const gz = zlib.gzipSync(fs.readFileSync(f), { level: 9 }).byteLength;
+              execFiles.push({ rel, size, gz });
+            }
+          }
+          const execRaw = execFiles.reduce((s, f) => s + f.size, 0);
+          const execGzip = execFiles.reduce((s, f) => s + f.gz, 0);
+          const mapRaw = mapFiles.reduce((s, f) => s + f.size, 0);
+
+          const dryLog = fs.existsSync('/tmp/preview-cf-logs/wrangler-dry-run.log')
+            ? fs.readFileSync('/tmp/preview-cf-logs/wrangler-dry-run.log', 'utf8')
+            : '';
+          const totalUploadMatch = dryLog.match(/Total Upload:\s*[^\r\n]+/);
+          const totalUploadLine = totalUploadMatch ? totalUploadMatch[0].trim() : 'Not reported in dry-run log';
+
+          const LIMIT_UNCOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MiB (current Cloudflare Workers Free & Paid limit)
+          const withinLimit = execRaw <= LIMIT_UNCOMPRESSED_BYTES;
+          const pct = ((execRaw / LIMIT_UNCOMPRESSED_BYTES) * 100).toFixed(1);
+
+          const lines = [
+            '## Preview Cloudflare Build — Worker Size Report',
+            '',
+            `- **Wrangler output:** \`${totalUploadLine}\``,
+            `- **Entrypoint (\`.open-next/worker.js\`):** ${fmt(entryBuf.byteLength)} uncompressed | ${fmt(entryGzip)} gzip`,
+            `- **Bundled Worker modules (excl. \`.map\` & \`README.md\`):** ${fmt(execRaw)} uncompressed | ${fmt(execGzip)} gzip (sum of files)`,
+            `- **Source maps (\`*.map\`):** ${fmt(mapRaw)} (${mapFiles.length} file(s))`,
+            `- **\`.open-next/server-functions\`:** ${fmt(serverFnBytes)} (${serverFnFiles.length} file(s))`,
+            `- **\`.open-next/assets\`:** ${fmt(assetBytes)} (${assetFiles.length} file(s))`,
+            `- **Cloudflare Workers limit (current, Free & Paid):** **64 MiB uncompressed** — **${withinLimit ? 'PASS' : 'EXCEEDS LIMIT'}** (${pct}% used)`,
+            '- *Note:* Cloudflare Workers currently enforces a unified 64 MiB uncompressed Worker size limit (no compressed size limit). Legacy compressed thresholds (3 MiB Free / 10 MiB Paid) are shown implicitly via the gzip metrics above for reference only.',
+            '',
+          ];
+
+          if (execFiles.length > 0) {
+            lines.push('### Largest bundled Worker files (excl. `.map`)', '');
+            lines.push('| File | Uncompressed | Gzip |');
+            lines.push('| --- | ---: | ---: |');
+            for (const f of [...execFiles].sort((a, b) => b.size - a.size).slice(0, 10)) {
+              lines.push(`| \`${f.rel}\` | ${fmt(f.size)} | ${fmt(f.gz)} |`);
+            }
+            lines.push('');
+          }
+
+          const report = lines.join('\n');
+          console.log(report);
+          fs.writeFileSync('/tmp/preview-cf-logs/worker-size-report.md', report, 'utf8');
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n', 'utf8');
+          }
+          if (!withinLimit) {
+            console.error('Bundled Worker exceeds Cloudflare 64 MiB uncompressed limit.');
+            process.exit(1);
+          }
+          EOF
+
+      - name: Verify demo bundle contains no localhost URLs or secrets
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          function walk(dir) {
+            const out = [];
+            if (!fs.existsSync(dir)) return out;
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+              const p = path.join(dir, e.name);
+              if (e.isDirectory()) out.push(...walk(p));
+              else if (e.isFile() && /\.(js|mjs|cjs|css|html|rsc|json|svg)$/i.test(e.name)) out.push(p);
+            }
+            return out;
+          }
+
+          const dirs = [
+            'apps/web/.next/static',
+            'apps/web/.next/server/app',
+            'apps/web/.open-next/assets',
+          ];
+          const rules = [
+            ['localhost:4000', /localhost:4000/i],
+            ['http_localhost', /https?:\/\/(?:localhost|127\.0\.0\.1)/i],
+            ['CHANGE_ME', /CHANGE_ME/],
+            ['private_key', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
+            ['provider_token', /\b(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{35}|sk-proj-[A-Za-z0-9\-_]{20,}|sk-ant-[A-Za-z0-9\-_]{20,})\b/],
+            ['sensitive_env_name', /\b(?:DATABASE_URL|JWT_ACCESS_SECRET|MFA_ENCRYPTION_KEY|REDIS_PASSWORD|S3_SECRET_ACCESS_KEY|CLOUDFLARE_API_TOKEN)\b/],
+          ];
+
+          const hits = Object.fromEntries(rules.map(([k]) => [k, []]));
+          let scanned = 0;
+          for (const d of dirs) {
+            for (const f of walk(d)) {
+              scanned += 1;
+              const txt = fs.readFileSync(f, 'utf8');
+              for (const [name, re] of rules) {
+                if (re.test(txt)) hits[name].push(f);
+              }
+            }
+          }
+
+          console.log(`Scanned ${scanned} output files.`);
+          let failed = false;
+          for (const [name, files] of Object.entries(hits)) {
+            console.log(`  ${name}: ${files.length} file(s)`);
+            if (files.length > 0) {
+              failed = true;
+              for (const f of files.slice(0, 10)) console.log(`    - ${f}`);
+            }
+          }
+
+          const indexHtml = 'apps/web/.next/server/app/index.html';
+          if (fs.existsSync(indexHtml) && fs.readFileSync(indexHtml, 'utf8').includes('PUBLIC DEMO')) {
+            console.log('Verified PUBLIC DEMO marker is inlined into /index.html (NEXT_PUBLIC_DEMO_MODE=true).');
+          } else {
+            console.error('Expected PUBLIC DEMO marker in apps/web/.next/server/app/index.html.');
+            failed = true;
+          }
+
+          if (failed) process.exit(1);
+          EOF
+
+      - name: Upload build logs and size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-cloudflare-build-logs
+          path: /tmp/preview-cf-logs
+          retention-days: 7
+          if-no-files-found: warn
