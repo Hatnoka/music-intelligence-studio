@@ -1,6 +1,10 @@
 'use client';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+const API_BASE = IS_DEMO_MODE
+  ? ''
+  : (process.env.NEXT_PUBLIC_API_URL ??
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:4000'));
 
 let cachedCsrfToken: string | null = null;
 
@@ -17,6 +21,13 @@ export class ApiError extends Error {
 }
 
 async function ensureCsrfToken(): Promise<string> {
+  if (IS_DEMO_MODE || !API_BASE) {
+    throw new ApiError(
+      'Backend API is disabled in Public Demo mode.',
+      503,
+      'DEMO_MODE_API_DISABLED',
+    );
+  }
   if (cachedCsrfToken) return cachedCsrfToken;
   const res = await fetch(`${API_BASE}/api/v1/auth/csrf`, {
     method: 'GET',
@@ -34,6 +45,15 @@ export async function apiRequest<T>(
   path: string,
   options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown } = {},
 ): Promise<T> {
+  if (IS_DEMO_MODE || !API_BASE) {
+    throw new ApiError(
+      IS_DEMO_MODE
+        ? 'Backend API requests are disabled in Public Demo mode. All edits run locally in your browser.'
+        : 'NEXT_PUBLIC_API_URL is not configured.',
+      503,
+      IS_DEMO_MODE ? 'DEMO_MODE_API_DISABLED' : 'API_URL_NOT_CONFIGURED',
+    );
+  }
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {};
 

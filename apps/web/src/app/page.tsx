@@ -1,6 +1,11 @@
 import Link from 'next/link';
+import { DemoHub } from '../features/demo/DemoHub';
+import { IS_PUBLIC_DEMO } from '../lib/demo-mode';
 
 export default function HomePage() {
+  if (IS_PUBLIC_DEMO) {
+    return <DemoHub />;
+  }
   return (
     <div className="space-y-8">
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-8">

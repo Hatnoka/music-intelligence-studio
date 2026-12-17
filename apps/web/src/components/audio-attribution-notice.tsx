@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { IS_PUBLIC_DEMO } from '../lib/demo-mode';
 
 /**
  * Mandatory User-Facing CC-BY-3.0 Attribution Notice for Salamander Grand Piano V3.
@@ -26,6 +27,13 @@ export function AudioAttributionNotice() {
             CC-BY-3.0
           </a>{' '}
           (3-layer web Opus/AAC transcode by Music Intelligence Studio; no endorsement implied).
+          {IS_PUBLIC_DEMO && (
+            <span className="text-zinc-500">
+              {' '}
+              In this browser-only Public Demo, playback uses the built-in Web Audio synthesizer
+              with no external sample CDN fetches.
+            </span>
+          )}
         </p>
         <Link
           href="/credits"

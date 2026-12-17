@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
+    "build:demo": "node scripts/run-demo-env.mjs next build",
+    "cf:build": "node scripts/run-demo-env.mjs opennextjs-cloudflare build",
+    "cf:preview": "node scripts/run-demo-env.mjs opennextjs-cloudflare preview",
+    "cf:dry-run": "wrangler deploy --dry-run",
     "start": "next start -p 3000",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
@@ -19,6 +23,7 @@
     "@mis/piano-roll": "workspace:*",
     "@mis/shared-types": "workspace:*",
     "@mis/ui": "workspace:*",
+    "@opennextjs/cloudflare": "1.21.0",
     "lucide-react": "1.91.0",
     "next": "16.5.1",
     "react": "19.3.1",
@@ -33,6 +38,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "10.17.0",
     "tailwindcss": "4.3.5",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "wrangler": "4.175.0"
   }
 }
