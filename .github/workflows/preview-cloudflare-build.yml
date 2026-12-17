@@ -1,4 +1,4 @@
-name: Preview Cloudflare Build Verification
+name: Preview Cloudflare Build & Deploy
 
 on:
   push:
@@ -10,11 +10,11 @@ permissions:
 
 concurrency:
   group: preview-cloudflare-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify-opennext-build:
-    name: Verify OpenNext Cloudflare Build (No Deploy)
+    name: Verify & Deploy OpenNext Cloudflare Preview
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -268,6 +268,161 @@ jobs:
 
           if (failed) process.exit(1);
           EOF
+
+      - name: Pre-deploy Wrangler config and exposure check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/preview'
+        run: |
+          set -euo pipefail
+          unset NEXT_PUBLIC_API_URL CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          test -s apps/web/.open-next/worker.js
+          test -d apps/web/.open-next/assets
+          node - <<'EOF'
+          const fs = require('node:fs');
+
+          if (process.env.NEXT_PUBLIC_DEMO_MODE !== 'true') {
+            throw new Error('NEXT_PUBLIC_DEMO_MODE must be "true" before deploy.');
+          }
+          if (process.env.NEXT_PUBLIC_API_URL) {
+            throw new Error('NEXT_PUBLIC_API_URL must be unset before deploy.');
+          }
+
+          const cfg = JSON.parse(fs.readFileSync('apps/web/wrangler.jsonc', 'utf8'));
+          if (cfg.name !== 'mis-public-preview') {
+            throw new Error(`Unexpected Worker name: ${cfg.name}`);
+          }
+          if (cfg.main !== '.open-next/worker.js') {
+            throw new Error(`Unexpected Worker main entrypoint: ${cfg.main}`);
+          }
+          if (cfg.account_id) {
+            throw new Error('account_id must not be hardcoded in wrangler.jsonc.');
+          }
+          if (cfg.assets?.directory !== '.open-next/assets' || cfg.assets?.binding !== 'ASSETS') {
+            throw new Error('Unexpected assets configuration in wrangler.jsonc.');
+          }
+          if (
+            !Array.isArray(cfg.services) ||
+            cfg.services.length !== 1 ||
+            cfg.services[0]?.binding !== 'WORKER_SELF_REFERENCE' ||
+            cfg.services[0]?.service !== 'mis-public-preview'
+          ) {
+            throw new Error('Unexpected service bindings in wrangler.jsonc.');
+          }
+          const varKeys = Object.keys(cfg.vars || {});
+          if (varKeys.length !== 1 || varKeys[0] !== 'NEXT_PUBLIC_DEMO_MODE' || cfg.vars.NEXT_PUBLIC_DEMO_MODE !== 'true') {
+            throw new Error('Unexpected vars in wrangler.jsonc; only NEXT_PUBLIC_DEMO_MODE="true" is allowed.');
+          }
+          const forbiddenKeys = [
+            'route',
+            'routes',
+            'd1_databases',
+            'kv_namespaces',
+            'r2_buckets',
+            'hyperdrive',
+            'queues',
+            'durable_objects',
+            'vectorize',
+            'ai',
+            'browser',
+            'analytics_engine_datasets',
+            'send_email',
+            'workflows',
+            'containers',
+            'mtls_certificates',
+            'dispatch_namespaces',
+            'pipelines',
+            'vpc_services',
+          ];
+          for (const key of forbiddenKeys) {
+            if (cfg[key] !== undefined) {
+              throw new Error(`Forbidden backend/route config key in wrangler.jsonc: ${key}`);
+            }
+          }
+          if (fs.existsSync('apps/web/src/app/api')) {
+            throw new Error('apps/web/src/app/api must not exist in Public Demo preview.');
+          }
+          const adminPage = 'apps/web/src/app/admin/[[...slug]]/page.tsx';
+          if (!fs.existsSync(adminPage) || !fs.readFileSync(adminPage, 'utf8').includes('notFound()')) {
+            throw new Error('Admin route must return notFound() in Public Demo preview.');
+          }
+          console.log('Pre-deploy Wrangler config and exposure check passed for mis-public-preview.');
+          EOF
+
+      - name: Deploy MIS Public Demo to Cloudflare Workers
+        if: github.event_name == 'push' && github.ref == 'refs/heads/preview'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          unset NEXT_PUBLIC_API_URL
+          trap 'rm -f /tmp/raw-wrangler-deploy.log' EXIT
+
+          if [ "${NEXT_PUBLIC_DEMO_MODE:-}" != "true" ]; then
+            echo "::error::NEXT_PUBLIC_DEMO_MODE must be 'true' for deployment."
+            exit 1
+          fi
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub secret: CLOUDFLARE_API_TOKEN"
+            exit 1
+          fi
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::Missing required GitHub secret: CLOUDFLARE_ACCOUNT_ID"
+            exit 1
+          fi
+
+          # Deploy the already-built .open-next output without triggering a second Next.js/OpenNext build.
+          set +e
+          pnpm --filter @mis/web exec opennextjs-cloudflare deploy > /tmp/raw-wrangler-deploy.log 2>&1
+          deploy_status=$?
+          set -e
+
+          DEPLOY_STATUS="$deploy_status" node - <<'EOF'
+          const fs = require('node:fs');
+
+          const status = Number(process.env.DEPLOY_STATUS || '1');
+          let text = fs.existsSync('/tmp/raw-wrangler-deploy.log')
+            ? fs.readFileSync('/tmp/raw-wrangler-deploy.log', 'utf8')
+            : '';
+
+          for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) {
+            const val = process.env[key];
+            if (val && val.length > 0) {
+              text = text.replaceAll(val, '[REDACTED]');
+            }
+          }
+
+          fs.writeFileSync('/tmp/preview-cf-logs/wrangler-deploy.log', text, 'utf8');
+          process.stdout.write(text);
+          if (text.length > 0 && !text.endsWith('\n')) {
+            process.stdout.write('\n');
+          }
+
+          const plain = text.replace(/\u001b\[[0-9;]*m/g, '');
+          const urlMatch =
+            plain.match(/https:\/\/mis-public-preview[a-z0-9.-]*\.workers\.dev\b/i) ||
+            plain.match(/https:\/\/(?!open-next-cache-populate\.)[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\b/i);
+          const deployedUrl = urlMatch ? urlMatch[0] : '';
+
+          const summary = [
+            '## Preview Cloudflare Deployment',
+            '',
+            `- **Status:** ${status === 0 ? 'SUCCESS' : `FAILED (exit code ${status})`}`,
+            '- **Worker:** `mis-public-preview`',
+            `- **Branch / Event:** \`${process.env.GITHUB_REF_NAME || 'unknown'}\` (\`${process.env.GITHUB_EVENT_NAME || 'unknown'}\`)`,
+            `- **Commit:** \`${process.env.GITHUB_SHA || 'unknown'}\``,
+            `- **Deployed URL:** ${deployedUrl || 'Not detected in deploy output'}`,
+            '- **Mode:** Public Demo (`NEXT_PUBLIC_DEMO_MODE=true`, `NEXT_PUBLIC_API_URL` unset)',
+            '',
+          ].join('\n');
+
+          console.log(summary);
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n', 'utf8');
+          }
+          EOF
+
+          rm -f /tmp/raw-wrangler-deploy.log
+          exit "$deploy_status"
 
       - name: Upload build logs and size report
         if: always()
