@@ -1,0 +1,32 @@
+{
+  "name": "@mis/music-diff",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "UI-independent, zero-external-dependency deterministic Canonical Music IR v1.0.0 diff engine with multi-stage note matching, control-event diffing, pagination, and viewport-culled overlay indexing",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/music-diff.spec.js"
+  },
+  "dependencies": {
+    "@mis/music-ir": "workspace:*"
+  },
+  "devDependencies": {
+    "@mis/config-eslint": "workspace:*",
+    "@mis/config-typescript": "workspace:*",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3"
+  }
+}

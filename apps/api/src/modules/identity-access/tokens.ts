@@ -1,0 +1,3 @@
+export const AUTH_CONFIG_TOKEN = Symbol('AUTH_CONFIG_TOKEN');
+export const EMAIL_DELIVERY_TOKEN = Symbol('EMAIL_DELIVERY_TOKEN');
+export const RATE_LIMITER_TOKEN = Symbol('RATE_LIMITER_TOKEN');

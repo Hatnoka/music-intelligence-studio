@@ -1,0 +1,38 @@
+{
+  "name": "@mis/web",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Music Intelligence Studio — Customer Web Application (Next.js)",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"web UI tests configured in later phase\""
+  },
+  "dependencies": {
+    "@mis/midi-io": "workspace:*",
+    "@mis/music-diff": "workspace:*",
+    "@mis/music-ir": "workspace:*",
+    "@mis/piano-playback": "workspace:*",
+    "@mis/piano-roll": "workspace:*",
+    "@mis/shared-types": "workspace:*",
+    "@mis/ui": "workspace:*",
+    "lucide-react": "1.91.0",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@mis/config-eslint": "workspace:*",
+    "@mis/config-typescript": "workspace:*",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
+}

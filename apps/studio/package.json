@@ -1,0 +1,17 @@
+{
+  "name": "@mis/studio",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Music Intelligence Studio — Sanity Studio CMS",
+  "scripts": {
+    "dev": "echo \"Sanity Studio scaffolded — configured in later phase\"",
+    "build": "echo \"build placeholder — configured in later phase\"",
+    "lint": "echo \"lint placeholder — configured in later phase\"",
+    "typecheck": "echo \"no ts inputs yet\"",
+    "test": "echo \"test placeholder — configured in later phase\""
+  },
+  "devDependencies": {
+    "@mis/config-typescript": "workspace:*",
+    "typescript": "5.9.3"
+  }
+}

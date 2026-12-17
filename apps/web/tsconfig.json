@@ -1,0 +1,4 @@
+{
+  "extends": "@mis/config-typescript/nextjs.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

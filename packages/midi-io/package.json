@@ -1,0 +1,32 @@
+{
+  "name": "@mis/midi-io",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "UI-independent, zero-external-dependency Standard MIDI File (SMF 0/1) parser, encoder, and Canonical Music IR v1.0.0 import/export pipeline with strict bounds and fidelity reporting",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/midi-io.spec.js dist-test/test/midi-roundtrip.spec.js dist-test/test/midi-security.spec.js"
+  },
+  "dependencies": {
+    "@mis/music-ir": "workspace:*"
+  },
+  "devDependencies": {
+    "@mis/config-eslint": "workspace:*",
+    "@mis/config-typescript": "workspace:*",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3"
+  }
+}

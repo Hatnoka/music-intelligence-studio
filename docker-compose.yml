@@ -1,0 +1,80 @@
+# =============================================================================
+# Local Development Infrastructure Only — DO NOT USE IN PRODUCTION
+# =============================================================================
+services:
+  postgres:
+    build:
+      context: ./infra/docker/postgres
+      dockerfile: Dockerfile
+    container_name: mis-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-music_intelligence_studio}
+      POSTGRES_USER: ${POSTGRES_BOOTSTRAP_USER:-mis_postgres_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:-CHANGE_ME_ADMIN_LOCAL_DEV}
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=mis_main archive-push %p
+      - -c
+      - archive_timeout=60
+      - -c
+      - max_wal_senders=4
+      - -c
+      - log_min_duration_statement=500
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - mis_postgres_data:/var/lib/postgresql/data
+      - mis_pgbackrest_repo:/var/lib/pgbackrest
+      - ./infra/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_BOOTSTRAP_USER:-mis_postgres_admin} -d ${POSTGRES_DB:-music_intelligence_studio}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    container_name: mis-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-CHANGE_ME_LOCAL_DEV_ONLY}
+      --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - mis_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-CHANGE_ME_LOCAL_DEV_ONLY} ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: rustfs/rustfs:latest
+    container_name: mis-s3-storage
+    restart: unless-stopped
+    environment:
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-CHANGE_ME_LOCAL_DEV_ONLY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-CHANGE_ME_LOCAL_DEV_ONLY}
+      RUSTFS_VOLUMES: "/data"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - mis_minio_data:/data
+
+volumes:
+  mis_postgres_data:
+  mis_pgbackrest_repo:
+  mis_redis_data:
+  mis_minio_data:

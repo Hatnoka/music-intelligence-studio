@@ -1,0 +1,42 @@
+{
+  "name": "@mis/piano-playback",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Canonical Music IR v1.0.0 Piano Playback Engine — look-ahead scheduler, pluggable Web Audio renderer, and UI-independent playback API",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./samples": {
+      "types": "./dist/samples/index.d.ts",
+      "import": "./dist/samples/index.js",
+      "default": "./dist/samples/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/piano-playback.spec.js dist-test/test/sample-renderer.spec.js dist-test/test/real-manifest-and-security.spec.js dist-test/test/hardening-phase06-2-1.spec.js",
+    "test:browser": "tsc -p tsconfig.build.json && node test/browser-integration.mjs && node test/sample-browser-integration.mjs"
+  },
+  "dependencies": {
+    "@mis/music-ir": "workspace:*"
+  },
+  "devDependencies": {
+    "@mis/config-eslint": "workspace:*",
+    "@mis/config-typescript": "workspace:*",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@mis/config-eslint",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared ESLint flat configuration for Music Intelligence Studio",
+  "exports": {
+    "./base": "./base.mjs"
+  },
+  "dependencies": {
+    "@eslint/js": "10.0.1",
+    "typescript-eslint": "8.76.0"
+  }
+}

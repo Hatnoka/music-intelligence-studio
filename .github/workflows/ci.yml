@@ -1,0 +1,73 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace-checks:
+    name: Reproducible Install, Prisma, Typecheck & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies reproducibly (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma schema & generate client
+        run: |
+          pnpm db:validate
+          pnpm db:generate
+
+      - name: TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: ESLint checks
+        run: pnpm lint
+
+      - name: Prettier format check
+        run: pnpm format:check
+
+  python-service-checks:
+    name: AI Service Static Checks (Python 3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify pyproject.toml
+        run: test -f services/ai-transcription/pyproject.toml
+
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

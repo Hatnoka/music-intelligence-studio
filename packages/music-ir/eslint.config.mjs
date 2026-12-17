@@ -1,0 +1,3 @@
+import baseConfig from '@mis/config-eslint/base';
+
+export default [...baseConfig];

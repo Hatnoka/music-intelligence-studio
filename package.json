@@ -1,0 +1,37 @@
+{
+  "name": "music-intelligence-studio",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Music Intelligence Studio — AI-powered music transcription and editing SaaS platform",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,mjs,cjs,json,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,mjs,cjs,json,md,yml,yaml}\"",
+    "clean": "turbo run clean",
+    "infra:up": "docker compose up -d --build",
+    "infra:down": "docker compose down",
+    "db:validate": "pnpm --filter @mis/api db:validate",
+    "db:generate": "pnpm --filter @mis/api db:generate",
+    "db:migrate:deploy": "pnpm --filter @mis/api db:migrate:deploy",
+    "db:test": "pnpm --filter @mis/api test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "playwright-core": "1.66.0",
+    "prettier": "3.10.3",
+    "turbo": "2.11.14",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
+  }
+}
